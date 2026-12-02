@@ -293,6 +293,8 @@
       }
     }
   </style>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 </head>
 <body class="p-2 md:p-3">
   <div class="w-full max-w-[1440px] mx-auto space-y-3 print-fit-container">
@@ -381,6 +383,26 @@
           <option value="MAX">单日最高 (MAX)</option>
           <option value="SUM">累计总和 (SUM)</option>
         </select>
+      </div>
+    </div>
+
+    <!-- Realtime Firebase Sync Config Bar -->
+    <div class="bg-white rounded-xl shadow-sm border border-indigo-200 p-2.5 flex flex-wrap items-center justify-between gap-2 no-print">
+      <div class="flex flex-wrap items-center gap-1.5 text-xs">
+        <span class="font-bold text-indigo-900">☁️ Realtime DB (Firebase):</span>
+        <input type="text" id="fbDbUrlInput" value="https://warehouse-headcount-default-rtdb.asia-southeast1.firebasedatabase.app" placeholder="https://your-project-default-rtdb.firebaseio.com" class="border border-slate-300 rounded-lg px-2 py-1 text-xs w-72 bg-slate-50" />
+        <input type="text" id="fbRoomInput" value="courier-weekly-dashboard" placeholder="Room / ห้อง เช่น main-team" class="border border-slate-300 rounded-lg px-2 py-1 text-xs w-36 bg-slate-50" />
+        <button type="button" onclick="connectFirebaseRealtime(true)" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-xs">
+          เชื่อมต่อ &amp; ซิงก์สด
+        </button>
+        <button type="button" onclick="disconnectFirebaseRealtime()" class="px-2 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300">
+          ตัดการเชื่อมต่อ
+        </button>
+      </div>
+      <div class="flex items-center gap-2 text-xs">
+        <span id="realtimeStatusBadge" class="px-2.5 py-1 rounded-lg font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+          ⚪ โหมดออฟไลน์ / เครื่องนี้ (localStorage)
+        </span>
       </div>
     </div>
 
@@ -9052,7 +9074,7 @@
 </script>
 
   <script>
-    const STORAGE_KEY = "weekly_courier_dashboard_v12_week_max";
+    const STORAGE_KEY = "weekly_courier_dashboard_v13_realtime_firebase";
     const defaultEmbeddedData = JSON.parse(document.getElementById("embedded-data").textContent);
 
     function normalizeData(raw) {
@@ -9138,6 +9160,175 @@
       updateUndoRedoButtons();
       setSaveBadge("ทำซ้ำแล้ว");
     }
+
+
+    // =========================================================================
+    // Firebase Realtime Database Multi-User Live Sync Layer
+    // =========================================================================
+    const FB_CONFIG_KEY = "weekly_courier_dashboard_fb_config_v1";
+    let fbAppInstance = null;
+    let fbDbInstance = null;
+    let fbRefInstance = null;
+    let fbIsApplyingRemote = false;
+    let fbPushTimer = null;
+
+    function setRealtimeBadge(text, mode) {
+      const el = document.getElementById("realtimeStatusBadge");
+      if (!el) return;
+      el.textContent = text;
+      if (mode === "live") {
+        el.className = "px-2.5 py-1 rounded-lg font-semibold bg-emerald-50 text-emerald-800 border border-emerald-300";
+      } else if (mode === "syncing") {
+        el.className = "px-2.5 py-1 rounded-lg font-semibold bg-amber-50 text-amber-800 border border-amber-300";
+      } else if (mode === "error") {
+        el.className = "px-2.5 py-1 rounded-lg font-semibold bg-rose-50 text-rose-800 border border-rose-300";
+      } else {
+        el.className = "px-2.5 py-1 rounded-lg font-semibold bg-slate-100 text-slate-700 border border-slate-200";
+      }
+    }
+
+    function sanitizeRoomKey(rawRoom) {
+      const cleaned = String(rawRoom || "default-room").trim().replace(/[.#$\[\]]/g, "_");
+      return cleaned || "default-room";
+    }
+
+    const DEFAULT_FB_URL = "https://warehouse-headcount-default-rtdb.asia-southeast1.firebasedatabase.app";
+    const DEFAULT_FB_ROOM = "courier-weekly-dashboard";
+
+    function loadFbConfigToInputs() {
+      const urlEl = document.getElementById("fbDbUrlInput");
+      const roomEl = document.getElementById("fbRoomInput");
+      if (urlEl && !urlEl.value) urlEl.value = DEFAULT_FB_URL;
+      if (roomEl && !roomEl.value) roomEl.value = DEFAULT_FB_ROOM;
+      try {
+        const raw = localStorage.getItem(FB_CONFIG_KEY);
+        if (!raw) return;
+        const cfg = JSON.parse(raw);
+        if (urlEl && cfg.databaseURL) urlEl.value = cfg.databaseURL;
+        if (roomEl && cfg.room) roomEl.value = cfg.room;
+      } catch (e) {
+        console.warn("Load FB config error:", e);
+      }
+    }
+
+    function saveFbConfigFromInputs(databaseURL, room) {
+      try {
+        localStorage.setItem(FB_CONFIG_KEY, JSON.stringify({ databaseURL, room }));
+      } catch (e) {}
+    }
+
+    function disconnectFirebaseRealtime() {
+      if (fbRefInstance) {
+        try { fbRefInstance.off(); } catch (e) {}
+        fbRefInstance = null;
+      }
+      setRealtimeBadge("⚪ ตัดการเชื่อมต่อแล้ว (ใช้ข้อมูลในเครื่องนี้)", "offline");
+    }
+
+    function pushStateToFirebaseNow() {
+      if (!fbRefInstance || fbIsApplyingRemote) return;
+      try {
+        setRealtimeBadge("🔄 กำลังซิงก์ขึ้น Cloud...", "syncing");
+        const payload = {
+          data: reportData,
+          updatedAt: new Date().toISOString()
+        };
+        fbRefInstance.set(payload).then(() => {
+          const t = new Date().toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+          setRealtimeBadge(`🟢 ออนไลน์เรียลไทม์ (อัปเดต ${t})`, "live");
+        }).catch((err) => {
+          console.error("Firebase push error:", err);
+          setRealtimeBadge("⚠️ ซิงก์ไม่สำเร็จ (ตรวจ Rules / URL)", "error");
+        });
+      } catch (err) {
+        console.error("Firebase push exception:", err);
+        setRealtimeBadge("⚠️ เกิดข้อผิดพลาดในการซิงก์", "error");
+      }
+    }
+
+    function scheduleFirebasePush() {
+      if (!fbRefInstance || fbIsApplyingRemote) return;
+      if (fbPushTimer) clearTimeout(fbPushTimer);
+      setRealtimeBadge("⏳ รอซิงก์...", "syncing");
+      fbPushTimer = setTimeout(() => {
+        pushStateToFirebaseNow();
+      }, 250);
+    }
+
+    function connectFirebaseRealtime(uploadLocalIfEmpty) {
+      const urlEl = document.getElementById("fbDbUrlInput");
+      const roomEl = document.getElementById("fbRoomInput");
+      const rawUrl = (urlEl ? urlEl.value : "").trim().replace(/\/+$/, "");
+      const room = sanitizeRoomKey(roomEl ? roomEl.value : "main-team");
+      if (roomEl) roomEl.value = room;
+
+      if (!rawUrl || !rawUrl.startsWith("http")) {
+        alert("กรุณากรอก Database URL ของ Firebase Realtime Database เช่น https://xxx-default-rtdb.firebaseio.com");
+        return;
+      }
+
+      if (typeof firebase === "undefined" || !firebase.database) {
+        alert("ไม่พบ Firebase SDK กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ต");
+        return;
+      }
+
+      saveFbConfigFromInputs(rawUrl, room);
+
+      if (fbRefInstance) {
+        try { fbRefInstance.off(); } catch (e) {}
+        fbRefInstance = null;
+      }
+
+      try {
+        const appName = "courierDashboardApp_" + encodeURIComponent(rawUrl);
+        fbAppInstance = firebase.apps.find(a => a.name === appName) || firebase.initializeApp({ databaseURL: rawUrl }, appName);
+        fbDbInstance = firebase.database(fbAppInstance);
+        fbRefInstance = fbDbInstance.ref("courier_dashboards/" + room);
+
+        setRealtimeBadge("🔄 กำลังเชื่อมต่อห้อง " + room + "...", "syncing");
+
+        fbRefInstance.on("value", (snapshot) => {
+          const val = snapshot.val();
+          if (val && val.data) {
+            fbIsApplyingRemote = true;
+            try {
+              reportData = normalizeData(val.data);
+              const periodEl = document.getElementById("periodLabelInput");
+              if (periodEl) periodEl.value = reportData.periodLabel || "";
+              populateRegionOptions();
+              renderAll();
+              try {
+                const nowStr = new Date().toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({ data: reportData, savedAt: nowStr }));
+              } catch (e) {}
+              const t = val.updatedAt
+                ? new Date(val.updatedAt).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+                : new Date().toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+              setRealtimeBadge(`🟢 ออนไลน์เรียลไทม์ [${room}] (${t})`, "live");
+            } finally {
+              fbIsApplyingRemote = false;
+            }
+          } else if (uploadLocalIfEmpty) {
+            pushStateToFirebaseNow();
+          } else {
+            setRealtimeBadge(`🟢 เชื่อมต่อ [${room}] แล้ว (รอข้อมูล)`, "live");
+          }
+        }, (err) => {
+          console.error("Firebase listener error:", err);
+          setRealtimeBadge("⚠️ เชื่อมต่อไม่ได้ (ตรวจ URL หรือ Database Rules)", "error");
+        });
+      } catch (err) {
+        console.error("Firebase init error:", err);
+        setRealtimeBadge("⚠️ URL หรือการตั้งค่า Firebase ไม่ถูกต้อง", "error");
+      }
+    }
+
+    // Hook persistState to also sync to Firebase Realtime Database
+    const _origPersistState = persistState;
+    persistState = function(label) {
+      _origPersistState(label);
+      scheduleFirebasePush();
+    };
 
     function loadSavedFromStorage() {
       try {
@@ -10365,6 +10556,13 @@
     }
 
     loadSavedFromStorage();
+    loadFbConfigToInputs();
+    (function autoConnectIfSaved() {
+      const u = (document.getElementById("fbDbUrlInput")?.value || "").trim();
+      if (u && u.startsWith("http")) {
+        connectFirebaseRealtime(true);
+      }
+    })();
     document.getElementById("periodLabelInput").value = reportData.periodLabel || "01-Oct ~ 30-Nov (Week 41 - Week 48)";
     populateRegionOptions();
     renderAll();
