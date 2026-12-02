@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>骑手招聘与配送业绩周度汇总 | Weekly Summary</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Thai", "PingFang SC", sans-serif; background-color: #f3f4f6; color: #111827; }
+    .banner-navy { background-color: #1b365d; color: #ffffff; }
+    .sub-header-blue { background-color: #4a86c8; color: #ffffff; }
+    .person-bar-cyan { background-color: #36a9e1; color: #ffffff; }
+    .cell-target { background-color: #dce6f1; }
+    .cell-next { background-color: #e9eff7; }
+    .cell-channel { background-color: #f0f9ff; }
+    .progress-hdr-red { background-color: #dc2626; color: #ffffff; }
+    .progress-hdr-blue { background-color: #3b82f6; color: #ffffff; }
+    .progress-total-row { background-color: #991b1b; color: #ffffff; font-weight: 700; }
+    .rate-pass { background-color: #5cb85c; color: #ffffff; font-weight: 700; }
+    .rate-fail { background-color: #e66c65; color: #ffffff; font-weight: 700; }
+    table.report-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+    table.report-table th, table.report-table td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: center; white-space: nowrap; }
+    table.report-table td.metric-label { text-align: left; font-weight: 600; background-color: #f8fafc; }
+    input.target-input { width: 68px; text-align: center; background: rgba(255,255,255,0.75); border: 1px solid #93c5fd; border-radius: 4px; padding: 1px 4px; font-weight: 600; }
+    input.target-input:focus { outline: none; background: #ffffff; border-color: #2563eb; }
+  </style>
+</head>
+<body class="p-3 md:p-6">
+  <div class="max-w-7xl mx-auto space-y-5">
+    <!-- Toolbar -->
+    <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-3 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btnAll" onclick="setFilter('ALL')" class="px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-white">全部 (整体 + 个人)</button>
+        <button id="btnOverall" onclick="setFilter('OVERALL')" class="px-3 py-1.5 rounded text-xs font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">仅看 整体</button>
+        <span id="weekBadge" class="text-xs font-semibold px-2.5 py-1 rounded bg-amber-50 text-amber-800 border border-amber-200">数据周期: 23-Nov ~ 29-Nov (不含ลาออก)</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="cursor-pointer px-3 py-1.5 rounded text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700">
+          上传 Excel (.xlsx)
+          <input type="file" id="excelInput" accept=".xlsx,.xls" class="hidden" onchange="handleDetailUpload(event)" />
+        </label>
+        <button onclick="downloadHtml()" class="px-3 py-1.5 rounded text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700">
+          下载 index.html
+        </button>
+      </div>
+    </div>
+
+    <!-- Date Range Filter Bar -->
+    <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <span class="font-bold text-slate-800">日期筛选 (Date Range):</span>
+        <label class="text-gray-600">从</label>
+        <input type="date" id="startDateInput" onchange="applyCustomDateRange()" class="border border-gray-300 rounded px-2 py-1 text-xs" />
+        <label class="text-gray-600">至</label>
+        <input type="date" id="endDateInput" onchange="applyCustomDateRange()" class="border border-gray-300 rounded px-2 py-1 text-xs" />
+        <button onclick="applyPresetDays(7)" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold">近7天</button>
+        <button onclick="applyPresetDays(14)" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold">近14天</button>
+        <button onclick="applyPresetDays(0)" class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold">全部日期</button>
+      </div>
+      <div id="dateRangeInfo" class="text-xs text-gray-500">已选 7 天</div>
+    </div>
+
+    <!-- Main Report Container -->
+    <div id="reportContainer" class="bg-white rounded-lg shadow-sm border border-gray-200 overflow-x-auto"></div>
+
+    <!-- Self-Recruit vs Referral Comparison Section -->
+    <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h2 class="text-sm font-bold text-slate-800">自招对比 | Self-Recruitment vs Referral (不含ลาออก)</h2>
+        <select id="channelScope" onchange="renderSelfCompare()" class="border border-gray-300 rounded px-2.5 py-1 text-xs">
+          <option value="RANGE">所选日期区间活跃骑手</option>
+          <option value="ALL">累计在职骑手 (不含ลาออก)</option>
+        </select>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="report-table">
+          <thead>
+            <tr class="sub-header-blue">
+              <th>人员 / 整体</th>
+              <th>自招 (Self)</th>
+              <th>内推 (Referral)</th>
+              <th>合计 (Total)</th>
+              <th>自招占比 (%)</th>
+              <th>对比进度条</th>
+            </tr>
+          </thead>
+          <tbody id="selfCompareBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Recruitment Progress Section (招聘进度) -->
+    <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-bold text-slate-800">招聘进度 | Recruitment Progress by DC</h2>
+          <span id="dcCountBadge" class="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold"></span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="stationSearch" type="text" oninput="renderProgress()" placeholder="搜索 DC / Region / Area / OM..." class="border border-gray-300 rounded px-2.5 py-1 text-xs" />
+          <select id="regionFilter" onchange="renderProgress()" class="border border-gray-300 rounded px-2.5 py-1 text-xs">
+            <option value="ALL">全部 Region</option>
+          </select>
+          <select id="activeOnlyFilter" onchange="renderProgress()" class="border border-gray-300 rounded px-2.5 py-1 text-xs">
+            <option value="ALL">全部站点</option>
+            <option value="ACTIVE">区间内有入职 (&gt; 0)</option>
+          </select>
+        </div>
+      </div>
+      <div class="overflow-x-auto max-h-[540px]">
+        <table class="report-table">
+          <thead id="progressHead" class="sticky top-0 z-10"></thead>
+          <tbody id="progressBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script id="embedded-data" type="application/json">
+  {
+    "title": "骑手招聘与配送业绩周度汇总 | Weekly Summary of Courier Recruitment and Delivery Performance",
+    "recruiters": ["Mung", "Sticker", "San", "Bell", "New", "Mona", "TLE"],
+    "targets": {
+      "整体": { "actTarget": 110, "actNext": 160, "podTarget": 10000, "podNext": 16000 },
+      "Mung": { "actTarget": 35, "actNext": 50, "podTarget": 3700, "podNext": 4500 },
+      "Sticker": { "actTarget": 35, "actNext": 50, "podTarget": 3600, "podNext": 4400 },
+      "San": { "actTarget": 22, "actNext": 35, "podTarget": 2000, "podNext": 3200 },
+      "Bell": { "actTarget": 10, "actNext": 15, "podTarget": 800, "podNext": 1400 },
+      "New": { "actTarget": 7, "actNext": 7, "podTarget": 500, "podNext": 500 },
+      "Mona": { "actTarget": 7, "actNext": 7, "podTarget": 500, "podNext": 500 },
+      "TLE": { "actTarget": 5, "actNext": 15, "podTarget": 350, "podNext": 1200 }
+    },
+    "rawRecords": [],
+    "selectedStartDate": "2026-11-23",
+    "selectedEndDate": "2026-11-29",
+    "days": ["23-Nov", "24-Nov", "25-Nov", "26-Nov", "27-Nov", "28-Nov", "29-Nov"],
+    "blocks": [
+      {
+        "name": "整体",
+        "isOverall": true,
+        "active": { "actual": 137, "days": [86, 118, 129, 136, 133, 137, 123] },
+        "pod": { "actual": 13129, "days": [6428, 11012, 11807, 12045, 12022, 13129, 11550] },
+        "channelWeek": { "self": 111, "ref": 66 },
+        "channelAll": { "self": 161, "ref": 115 }
+      },
+      {
+        "name": "Mung",
+        "isOverall": false,
+        "active": { "actual": 41, "days": [22, 38, 41, 41, 36, 41, 33] },
+        "pod": { "actual": 4070, "days": [1765, 3471, 3910, 3976, 3690, 4070, 3282] },
+        "channelWeek": { "self": 27, "ref": 23 },
+        "channelAll": { "self": 35, "ref": 30 }
+      },
+      {
+        "name": "Sticker",
+        "isOverall": false,
+        "active": { "actual": 41, "days": [26, 33, 35, 40, 40, 41, 36] },
+        "pod": { "actual": 3894, "days": [2492, 3294, 3241, 3677, 3634, 3894, 3289] },
+        "channelWeek": { "self": 26, "ref": 23 },
+        "channelAll": { "self": 37, "ref": 33 }
+      },
+      {
+        "name": "San",
+        "isOverall": false,
+        "active": { "actual": 27, "days": [19, 26, 26, 25, 27, 26, 25] },
+        "pod": { "actual": 2592, "days": [1141, 2129, 2156, 2011, 2292, 2510, 2592] },
+        "channelWeek": { "self": 21, "ref": 13 },
+        "channelAll": { "self": 32, "ref": 24 }
+      },
+      {
+        "name": "Bell",
+        "isOverall": false,
+        "active": { "actual": 10, "days": [9, 7, 8, 8, 9, 10, 10] },
+        "pod": { "actual": 1013, "days": [614, 580, 774, 739, 879, 1013, 894] },
+        "channelWeek": { "self": 6, "ref": 11 },
+        "channelAll": { "self": 6, "ref": 11 }
+      },
+      {
+        "name": "New",
+        "isOverall": false,
+        "active": { "actual": 5, "days": [3, 1, 3, 5, 4, 3, 4] },
+        "pod": { "actual": 227, "days": [113, 98, 168, 227, 212, 128, 227] },
+        "channelWeek": { "self": 5, "ref": 0 },
+        "channelAll": { "self": 9, "ref": 0 }
+      },
+      {
+        "name": "Mona",
+        "isOverall": false,
+        "active": { "actual": 3, "days": [3, 2, 2, 3, 3, 3, 2] },
+        "pod": { "actual": 216, "days": [119, 130, 129, 213, 182, 216, 190] },
+        "channelWeek": { "self": 5, "ref": 0 },
+        "channelAll": { "self": 6, "ref": 0 }
+      },
+      {
+        "name": "TLE",
+        "isOverall": false,
+        "active": { "actual": 9, "days": [4, 7, 9, 9, 9, 8, 8] },
+        "pod": { "actual": 888, "days": [184, 888, 830, 670, 676, 749, 647] },
+        "channelWeek": { "self": 6, "ref": 6 },
+        "channelAll": { "self": 6, "ref": 6 }
+      }
+    ],
+    "progress": {
+      "rawDays": ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29"],
+      "days": ["23-Nov", "24-Nov", "25-Nov", "26-Nov", "27-Nov", "28-Nov", "29-Nov"],
+      "rows": [
+        { "region": "BKKC1", "area": "BKKC101", "om": "KC101 & BKKC102", "dc": "HK2", "days": [0, 1, 0, 0, 0, 0, 0] },
+        { "region": "BKKC1", "area": "BKKC102", "om": "KC101 & BKKC102", "dc": "PY2", "days": [0, 0, 0, 1, 0, 0, 0] },
+        { "region": "BKKC1", "area": "BKKC102", "om": "KC101 & BKKC102", "dc": "PYR", "days": [0, 0, 0, 0, 0, 0, 0] },
+        { "region": "BKKC2", "area": "BKKC201", "om": "BKKC201", "dc": "PDP", "days": [0, 0, 0, 0, 0, 0, 0] },
+        { "region": "BKKC2", "area": "BKKC201", "om": "BKKC201", "dc": "SKV", "days": [0, 0, 0, 0, 1, 0, 0] },
+        { "region": "BKKE1", "area": "BKKE101", "om": "BKKE101", "dc": "BGO", "days": [0, 2, 0, 0, 0, 0, 0] },
+        { "region": "BKKE1", "area": "BKKE101", "om": "BKKE101", "dc": "BGP", "days": [0, 1, 0, 0, 0, 0, 0] },
+        { "region": "BKKE1", "area": "BKKE101", "om": "BKKE101", "dc": "RCW", "days": [0, 0, 2, 1, 0, 0, 0] },
+        { "region": "BKKE1", "area": "BKKE102", "om": "BKKE102", "dc": "BAY", "days": [2, 0, 0, 0, 0, 1, 0] },
+        { "region": "BKKE2", "area": "BKKE202", "om": "KE201 & BKKE202", "dc": "PTN", "days": [0, 2, 0, 0, 1, 0, 0] },
+        { "region": "BKKE2", "area": "BKKE202", "om": "KE201 & BKKE202", "dc": "STI", "days": [2, 0, 0, 1, 0, 0, 0] }
+      ]
+    }
+  }
+  </script>
+
+  <script>
+    let reportData = JSON.parse(document.getElementById("embedded-data").textContent);
+    let currentFilter = "ALL";
+
+    function fmt(n) {
+      return Number(n || 0).toLocaleString("en-US");
+    }
+
+    function calcRate(actual, target) {
+      if (!target || target <= 0) return actual > 0 ? 100 : 0;
+      const pct = (actual / target) * 100;
+      return pct >= 100 ? 100 : pct;
+    }
+
+    function rateClass(r) {
+      return Number(r) >= 100 ? "rate-pass" : "rate-fail";
+    }
+
+    function updateTarget(name, field, val) {
+      if (!reportData.targets[name]) {
+        reportData.targets[name] = { actTarget: 0, actNext: 0, podTarget: 0, podNext: 0 };
+      }
+      reportData.targets[name][field] = Number(val || 0);
+      renderReport();
+    }
+
+    function setFilter(mode) {
+      currentFilter = mode;
+      document.getElementById("btnAll").className = mode === "ALL"
+        ? "px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-white"
+        : "px-3 py-1.5 rounded text-xs font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200";
+      document.getElementById("btnOverall").className = mode === "OVERALL"
+        ? "px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-white"
+        : "px-3 py-1.5 rounded text-xs font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200";
+      renderReport();
+    }
+
+    function syncDateInputs() {
+      const sInput = document.getElementById("startDateInput");
+      const eInput = document.getElementById("endDateInput");
+      if (reportData.selectedStartDate) sInput.value = reportData.selectedStartDate;
+      if (reportData.selectedEndDate) eInput.value = reportData.selectedEndDate;
+    }
+
+    function applyPresetDays(n) {
+      const records = reportData.rawRecords || [];
+      if (!records.length) {
+        alert("请先上传包含《明细》的 Excel 文件以筛选不同日期区间。");
+        return;
+      }
+      const allDates = Array.from(new Set(records.map(r => r.date))).sort();
+      if (!allDates.length) return;
+      const endD = allDates[allDates.length - 1];
+      const startD = n > 0 ? allDates[Math.max(0, allDates.length - n)] : allDates[0];
+      reportData.selectedStartDate = startD;
+      reportData.selectedEndDate = endD;
+      syncDateInputs();
+      recomputeFromRecords(startD, endD);
+    }
+
+    function applyCustomDateRange() {
+      const sInput = document.getElementById("startDateInput");
+      const eInput = document.getElementById("endDateInput");
+      let startD = sInput.value;
+      let endD = eInput.value;
+      if (!startD || !endD) return;
+      if (startD > endD) {
+        const tmp = startD;
+        startD = endD;
+        endD = tmp;
+        sInput.value = startD;
+        eInput.value = endD;
+      }
+      reportData.selectedStartDate = startD;
+      reportData.selectedEndDate = endD;
+      if ((reportData.rawRecords || []).length) {
+        recomputeFromRecords(startD, endD);
+      } else {
+        document.getElementById("dateRangeInfo").textContent = `区间: ${startD} ~ ${endD}`;
+      }
+    }
+
+    function recomputeFromRecords(startD, endD) {
+      const records = reportData.rawRecords || [];
+      const allDates = Array.from(new Set(records.map(r => r.date))).sort();
+      const rangeDates = allDates.filter(d => d >= startD && d <= endD);
+      const shortLabels = rangeDates.map(formatShortDay);
+      const rangeRecords = records.filter(r => r.date >= startD && r.date <= endD);
+
+      function summarize(subRange, subAll) {
+        const dayAct = rangeDates.map(d => new Set(subRange.filter(r => r.date === d).map(r => r.empId)).size);
+        const dayPod = rangeDates.map(d => subRange.filter(r => r.date === d).reduce((s, r) => s + r.pod, 0));
+
+        const calcChannel = (arr) => {
+          const selfSet = new Set();
+          const refSet = new Set();
+          arr.forEach(r => {
+            if (r.channel === "自招") selfSet.add(r.empId);
+            else if (r.channel === "内推") refSet.add(r.empId);
+          });
+          return { self: selfSet.size, ref: refSet.size };
+        };
+
+        return {
+          active: { actual: Math.max(...dayAct, 0), days: dayAct },
+          pod: { actual: Math.max(...dayPod, 0), days: dayPod },
+          channelWeek: calcChannel(subRange),
+          channelAll: calcChannel(subAll)
+        };
+      }
+
+      const blocks = [
+        { name: "整体", isOverall: true, ...summarize(rangeRecords, records) }
+      ];
+
+      reportData.recruiters.forEach(rec => {
+        const rSub = rangeRecords.filter(r => r.recruiter.toLowerCase() === rec.toLowerCase());
+        const aSub = records.filter(r => r.recruiter.toLowerCase() === rec.toLowerCase());
+        blocks.push({ name: rec, isOverall: false, ...summarize(rSub, aSub) });
+      });
+
+      reportData.days = shortLabels;
+      reportData.blocks = blocks;
+
+      const labelText = shortLabels.length
+        ? `${shortLabels[0]} ~ ${shortLabels[shortLabels.length - 1]}`
+        : `${startD} ~ ${endD}`;
+      document.getElementById("weekBadge").textContent = `数据周期: ${labelText} (不含ลาออก)`;
+      document.getElementById("dateRangeInfo").textContent = `已选 ${rangeDates.length} 天 (${startD} 至 ${endD})`;
+
+      renderReport();
+      renderSelfCompare();
+      renderProgress();
+    }
+
+    function renderReport() {
+      const container = document.getElementById("reportContainer");
+      const visibleBlocks = currentFilter === "OVERALL"
+        ? reportData.blocks.filter(b => b.isOverall)
+        : reportData.blocks;
+
+      let html = `<table class="report-table">
+        <thead>
+          <tr>
+            <th colspan="${5 + reportData.days.length}" class="banner-navy text-sm py-2.5">${reportData.title}</th>
+          </tr>
+        </thead>
+        <tbody>`;
+
+      visibleBlocks.forEach(b => {
+        const t = reportData.targets[b.name] || { actTarget: 0, actNext: 0, podTarget: 0, podNext: 0 };
+        const actRate = calcRate(b.active.actual, t.actTarget);
+        const podRate = calcRate(b.pod.actual, t.podTarget);
+        const ch = b.channelWeek || { self: 0, ref: 0 };
+        const chTotal = ch.self + ch.ref;
+        const chPct = chTotal > 0 ? (ch.self / chTotal) * 100 : 0;
+
+        if (!b.isOverall) {
+          html += `<tr><td colspan="${5 + reportData.days.length}" class="person-bar-cyan font-bold text-sm py-1.5">${b.name}</td></tr>`;
+        }
+        html += `<tr class="sub-header-blue">
+          <th class="text-left">同城小哥表现</th>
+          <th>本周目标</th>
+          <th>实际达成</th>
+          <th>达成率</th>
+          <th>下周目标</th>
+          ${reportData.days.map(d => `<th>${d}</th>`).join("")}
+        </tr>`;
+        html += `<tr>
+          <td class="metric-label">同城上岗人数 Active</td>
+          <td class="cell-target"><input type="number" class="target-input" value="${t.actTarget}" onchange="updateTarget('${b.name}','actTarget',this.value)" /></td>
+          <td class="font-semibold">${fmt(b.active.actual)}</td>
+          <td class="${rateClass(actRate)}">${actRate.toFixed(2)}%</td>
+          <td class="cell-next"><input type="number" class="target-input" value="${t.actNext}" onchange="updateTarget('${b.name}','actNext',this.value)" /></td>
+          ${b.active.days.map(v => `<td>${fmt(v)}</td>`).join("")}
+        </tr>`;
+        html += `<tr>
+          <td class="metric-label">同城派件量 POD</td>
+          <td class="cell-target"><input type="number" class="target-input" value="${t.podTarget}" onchange="updateTarget('${b.name}','podTarget',this.value)" /></td>
+          <td class="font-semibold">${fmt(b.pod.actual)}</td>
+          <td class="${rateClass(podRate)}">${podRate.toFixed(2)}%</td>
+          <td class="cell-next"><input type="number" class="target-input" value="${t.podNext}" onchange="updateTarget('${b.name}','podNext',this.value)" /></td>
+          ${b.pod.days.map(v => `<td>${fmt(v)}</td>`).join("")}
+        </tr>`;
+        html += `<tr>
+          <td class="metric-label">自招占比 (区间去重)</td>
+          <td class="cell-channel" colspan="2">自招: <strong>${fmt(ch.self)}</strong> | 内推: <strong>${fmt(ch.ref)}</strong></td>
+          <td class="cell-channel font-bold text-sky-800">${chPct.toFixed(2)}%</td>
+          <td class="cell-channel" colspan="${1 + reportData.days.length}"></td>
+        </tr>`;
+      });
+
+      html += `</tbody></table>`;
+      container.innerHTML = html;
+    }
+
+    function renderSelfCompare() {
+      const scope = document.getElementById("channelScope").value;
+      const tbody = document.getElementById("selfCompareBody");
+      tbody.innerHTML = reportData.blocks.map(b => {
+        const ch = scope === "RANGE" ? (b.channelWeek || { self: 0, ref: 0 }) : (b.channelAll || { self: 0, ref: 0 });
+        const total = ch.self + ch.ref;
+        const pct = total > 0 ? (ch.self / total) * 100 : 0;
+        return `
+          <tr>
+            <td class="font-bold text-left bg-slate-50">${b.name}</td>
+            <td>${fmt(ch.self)}</td>
+            <td>${fmt(ch.ref)}</td>
+            <td class="font-semibold">${fmt(total)}</td>
+            <td class="font-bold text-sky-700">${pct.toFixed(2)}%</td>
+            <td class="w-52">
+              <div class="w-full bg-gray-200 rounded-full h-3 overflow-hidden">
+                <div class="bg-sky-500 h-3" style="width:${Math.min(100, pct)}%"></div>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function populateRegionOptions() {
+      const sel = document.getElementById("regionFilter");
+      const currentVal = sel.value;
+      const rows = (reportData.progress && reportData.progress.rows) || [];
+      const regions = Array.from(new Set(rows.map(r => r.region).filter(Boolean))).sort();
+      sel.innerHTML = `<option value="ALL">全部 Region</option>` + regions.map(rg => `<option value="${rg}">${rg}</option>`).join("");
+      if (regions.includes(currentVal)) sel.value = currentVal;
+    }
+
+    function renderProgress() {
+      const prog = reportData.progress || { rawDays: [], days: reportData.days, rows: [] };
+      const rawDays = prog.rawDays || [];
+      const allDays = prog.days || reportData.days;
+      const startD = reportData.selectedStartDate || "";
+      const endD = reportData.selectedEndDate || "";
+
+      // Filter progress columns by selected date range when ISO dates are available
+      let activeColIndices = allDays.map((_, i) => i);
+      if (rawDays.length === allDays.length && startD && endD) {
+        const matched = rawDays.map((d, i) => ({ d, i })).filter(x => x.d >= startD && x.d <= endD).map(x => x.i);
+        if (matched.length > 0) activeColIndices = matched;
+      }
+
+      const shownDays = activeColIndices.map(i => allDays[i]);
+      const q = (document.getElementById("stationSearch").value || "").toLowerCase().trim();
+      const rgFilter = document.getElementById("regionFilter").value;
+      const actOnly = document.getElementById("activeOnlyFilter").value;
+
+      const filtered = (prog.rows || []).filter(r => {
+        const rowSum = activeColIndices.reduce((a, colIdx) => a + Number((r.days && r.days[colIdx]) || 0), 0);
+        const matchText = !q ||
+          (r.dc || "").toLowerCase().includes(q) ||
+          (r.region || "").toLowerCase().includes(q) ||
+          (r.area || "").toLowerCase().includes(q) ||
+          (r.om || "").toLowerCase().includes(q);
+        const matchRg = rgFilter === "ALL" || r.region === rgFilter;
+        const matchAct = actOnly === "ALL" || rowSum > 0;
+        return matchText && matchRg && matchAct;
+      });
+
+      document.getElementById("dcCountBadge").textContent = `显示 ${filtered.length} 个站点`;
+
+      const dayTotals = activeColIndices.map(colIdx =>
+        filtered.reduce((sum, r) => sum + Number((r.days && r.days[colIdx]) || 0), 0)
+      );
+      const grandTotal = dayTotals.reduce((a, b) => a + b, 0);
+
+      document.getElementById("progressHead").innerHTML = `
+        <tr>
+          <th class="progress-hdr-red">Region</th>
+          <th class="progress-hdr-red">Area</th>
+          <th class="progress-hdr-red">OM</th>
+          <th class="progress-hdr-red">DC</th>
+          <th class="progress-hdr-blue">合计</th>
+          ${shownDays.map(d => `<th class="progress-hdr-blue">${d}</th>`).join("")}
+        </tr>
+        <tr class="progress-total-row">
+          <td colspan="4" class="text-center">Total</td>
+          <td>${fmt(grandTotal)}</td>
+          ${dayTotals.map(v => `<td>${fmt(v)}</td>`).join("")}
+        </tr>
+      `;
+
+      document.getElementById("progressBody").innerHTML = filtered.map(r => {
+        const rowSum = activeColIndices.reduce((a, colIdx) => a + Number((r.days && r.days[colIdx]) || 0), 0);
+        return `
+          <tr class="hover:bg-slate-50">
+            <td class="bg-red-50/60 font-medium">${r.region || "-"}</td>
+            <td class="bg-red-50/60">${r.area || "-"}</td>
+            <td class="bg-red-50/60 text-xs">${r.om || "-"}</td>
+            <td class="bg-red-50/60 font-bold">${r.dc || "-"}</td>
+            <td class="font-bold ${rowSum > 0 ? 'text-blue-700 bg-blue-50/50' : 'text-gray-400'}">${fmt(rowSum)}</td>
+            ${activeColIndices.map(colIdx => {
+              const val = Number((r.days && r.days[colIdx]) || 0);
+              return `<td class="${val > 0 ? 'font-bold text-emerald-700 bg-emerald-50/50' : 'text-gray-400'}">${fmt(val)}</td>`;
+            }).join("")}
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function parseExcelDate(val) {
+      if (typeof val === "number") {
+        const dt = new Date(Math.round((val - 25569) * 86400 * 1000));
+        return dt.toISOString().slice(0, 10);
+      }
+      const s = String(val || "").trim();
+      if (!s) return "";
+      const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+      if (m) {
+        const mm = m[1].padStart(2, "0");
+        const dd = m[2].padStart(2, "0");
+        const yy = m[3].length === 2 ? "20" + m[3] : m[3];
+        return `${yy}-${mm}-${dd}`;
+      }
+      const d = new Date(s);
+      if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+      return s.slice(0, 10);
+    }
+
+    function formatShortDay(val) {
+      if (typeof val === "number") {
+        const dt = new Date(Math.round((val - 25569) * 86400 * 1000));
+        return dt.toLocaleDateString("en-GB", { day: "2-digit", month: "short" }).replace(" ", "-");
+      }
+      const s = String(val || "").trim();
+      if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+        const d = new Date(s.slice(0, 10) + "T00:00:00");
+        if (!isNaN(d.getTime())) return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short" }).replace(" ", "-");
+      }
+      return s;
+    }
+
+    function handleDetailUpload(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        const wb = XLSX.read(evt.target.result, { type: "array" });
+        const sheetName = wb.Sheets["明细"] ? "明细" : wb.SheetNames[0];
+        const rawRows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName]);
+        if (!rawRows.length) return alert("未读取到有效数据");
+
+        const resignedEmpIds = new Set();
+        if (wb.Sheets["数据"]) {
+          const dataRows = XLSX.utils.sheet_to_json(wb.Sheets["数据"]);
+          dataRows.forEach(r => {
+            const st = String(r["Status"] || "").trim();
+            const eid = String(r["Kxth7000"] || r["Emp_ID"] || "").trim();
+            if (st === "ลาออก" && eid) resignedEmpIds.add(eid);
+          });
+        }
+
+        const records = rawRows.map(r => ({
+          date: parseExcelDate(r["Date"]),
+          empId: String(r["Emp_ID"] || "").trim(),
+          area: String(r["Area"] || "").trim(),
+          station: String(r["Station"] || "").trim(),
+          recruiter: String(r["Recruiter"] || "").trim(),
+          pod: Number(r["POD"] || 0),
+          channel: String(r["招聘渠道"] || "").trim()
+        })).filter(r => r.date && r.empId && r.empId !== "0" && !resignedEmpIds.has(r.empId));
+
+        reportData.rawRecords = records;
+
+        const allDates = Array.from(new Set(records.map(r => r.date))).sort();
+        const endD = allDates[allDates.length - 1] || reportData.selectedEndDate;
+        const startD = allDates[Math.max(0, allDates.length - 7)] || reportData.selectedStartDate;
+        reportData.selectedStartDate = startD;
+        reportData.selectedEndDate = endD;
+
+        document.getElementById("startDateInput").min = allDates[0] || "";
+        document.getElementById("startDateInput").max = endD || "";
+        document.getElementById("endDateInput").min = allDates[0] || "";
+        document.getElementById("endDateInput").max = endD || "";
+        syncDateInputs();
+
+        if (wb.Sheets["招聘进度"]) {
+          const pMatrix = XLSX.utils.sheet_to_json(wb.Sheets["招聘进度"], { header: 1 });
+          if (pMatrix.length > 1) {
+            const hdr = pMatrix[0] || [];
+            const rawHeaders = hdr.slice(4).filter(v => v !== undefined && v !== null && String(v).trim() !== "");
+            const rawDays = rawHeaders.map(v => parseExcelDate(v));
+            const pDays = rawHeaders.map(v => formatShortDay(v));
+            const pRows = [];
+            for (let i = 1; i < pMatrix.length; i++) {
+              const row = pMatrix[i] || [];
+              const dc = String(row[3] || "").trim();
+              if (!dc || dc.toLowerCase() === "total") continue;
+              pRows.push({
+                region: String(row[0] || "").trim(),
+                area: String(row[1] || "").trim(),
+                om: String(row[2] || "").trim(),
+                dc: dc,
+                days: rawHeaders.map((_, dIdx) => Number(row[4 + dIdx] || 0))
+              });
+            }
+            reportData.progress = { rawDays, days: pDays, rows: pRows };
+          }
+        }
+
+        recomputeFromRecords(startD, endD);
+        populateRegionOptions();
+        alert(`已更新完成！读取《${sheetName}》${records.length} 条记录。`);
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function downloadHtml() {
+      const docClone = document.documentElement.cloneNode(true);
+      docClone.querySelector("#embedded-data").textContent = JSON.stringify(reportData, null, 2);
+      const blob = new Blob(["<!DOCTYPE html>\n" + docClone.outerHTML], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "index.html";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    syncDateInputs();
+    populateRegionOptions();
+    renderReport();
+    renderSelfCompare();
+    renderProgress();
+  </script>
+</body>
+</html>
